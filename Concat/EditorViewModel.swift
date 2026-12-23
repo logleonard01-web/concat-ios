@@ -213,7 +213,7 @@ final class EditorViewModel: ObservableObject {
                 }
                 player.replaceCurrentItem(with: item)
                 let target = min(position, max(0, totalDuration - 0.01))
-                player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                             toleranceBefore: .zero, toleranceAfter: .zero)
                 if wasPlaying { player.play() }
             } catch {
