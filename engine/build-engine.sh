@@ -39,5 +39,8 @@ bindings=$(mktemp -d)
 
 cp "$here/target/aarch64-apple-ios/release/libconcat_ios_engine.a" "$app_engine/"
 cp "$bindings/concat_ios_engine.swift" "$app_engine/"
-cp "$bindings/concat_ios_engineFFI.h" "$bindings/concat_ios_engineFFI.modulemap" "$app_engine/FFI/"
+cp "$bindings/concat_ios_engineFFI.h" "$app_engine/FFI/"
+# The module map must be named module.modulemap for the compiler to
+# discover it in the include path.
+cp "$bindings/concat_ios_engineFFI.modulemap" "$app_engine/FFI/module.modulemap"
 echo "engine rebuilt: $app_engine"

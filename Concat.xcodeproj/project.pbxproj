@@ -40,7 +40,7 @@
 		E10000000000000000000002 /* NativeEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeEngine.swift; sourceTree = "<group>"; };
 		E10000000000000000000003 /* libconcat_ios_engine.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libconcat_ios_engine.a; sourceTree = "<group>"; };
 		E10000000000000000000004 /* concat_ios_engineFFI.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = concat_ios_engineFFI.h; sourceTree = "<group>"; };
-		E10000000000000000000005 /* concat_ios_engineFFI.modulemap */ = {isa = PBXFileReference; lastKnownFileType = text; path = concat_ios_engineFFI.modulemap; sourceTree = "<group>"; };
+		E10000000000000000000005 /* module.modulemap */ = {isa = PBXFileReference; lastKnownFileType = text; path = module.modulemap; sourceTree = "<group>"; };
 		666666666666666666666666 /* Concat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Concat.app; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
@@ -107,7 +107,7 @@
 			isa = PBXGroup;
 			children = (
 				E10000000000000000000004 /* concat_ios_engineFFI.h */,
-				E10000000000000000000005 /* concat_ios_engineFFI.modulemap */,
+				E10000000000000000000005 /* module.modulemap */,
 			);
 			path = FFI;
 			sourceTree = "<group>";
