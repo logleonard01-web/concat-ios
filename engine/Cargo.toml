@@ -1,0 +1,26 @@
+[package]
+name = "concat-ios-engine"
+version = "0.2.0"
+edition = "2021"
+rust-version = "1.95"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "The real Concat engine (concat-core + concat-doc: the document model and its edit commands) behind the iOS shell's EngineBridge JSON protocol, exported through UniFFI."
+
+# staticlib for the iOS app (a cdylib for an Apple target cannot link
+# on this Linux machine — no iPhoneOS SDK — and is not needed:
+# uniffi-bindgen reads the metadata from the host staticlib), rlib for
+# the crate's own use.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+concat-doc = { path = "../upstream/src/crates/concat-doc" }
+uniffi = "=0.32.2"
+thiserror = "2"
+serde_json = { version = "1", features = ["float_roundtrip"] }
+
+# Its own workspace: a satellite of the iOS port, not of upstream's
+# workspace, so upstream's [patch] set (slint, wgpu-hal, whisper) is not
+# pulled into this build. concat-doc's tree needs none of them.
+[workspace]

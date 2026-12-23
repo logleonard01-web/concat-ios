@@ -7,13 +7,14 @@
 // through UniFFI. Keeping the boundary here means the Rust core can be
 // linked later behind the same protocol without touching the UI:
 //
-//   - Today: `LocalEngine`, an in-memory model persisted as a JSON file
-//     in the project folder — the same role Android's FakeEngineBridge
-//     plays when its native library is absent.
-//   - Later: `NativeEngine`, wrapping UniFFI-generated Swift bindings
-//     for the concat-mobile crate (which already exports its surface
-//     with `uniffi::setup_scaffolding!()`), selected by EngineFactory
-//     when the static library is present in the app bundle.
+//   - `NativeEngine`: upstream's real document engine — concat-doc's
+//     model and edit commands, linked as libconcat_ios_engine.a and
+//     reached through UniFFI-generated bindings (NativeEngine.swift).
+//   - `LocalEngine`: an in-memory model persisted as a JSON file in
+//     the project folder — the same role Android's FakeEngineBridge
+//     plays when its native library is absent. It remains as the
+//     fallback for any launch where the Rust engine does not open and
+//     answer, and behind the ConcatForceLocalEngine default.
 
 import Foundation
 
@@ -34,8 +35,11 @@ protocol EngineBridge: AnyObject {
 }
 
 enum EngineFactory {
-    /// NativeEngine slots in here once libconcat_mobile is linked.
-    static func make() -> EngineBridge { LocalEngine() }
+    /// The Rust engine when it opens and answers; the local stand-in
+    /// otherwise. The badge in the header reads whichever answered.
+    static func make() -> EngineBridge {
+        NativeEngine.make() ?? LocalEngine()
+    }
 }
 
 /// The local stand-in engine: applies edit commands to a Project held in

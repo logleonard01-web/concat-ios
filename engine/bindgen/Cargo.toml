@@ -1,0 +1,13 @@
+[package]
+name = "concat-ios-bindgen"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "UniFFI's binding generator for the iOS engine, at the uniffi version it links (mirrors upstream's android-native/uniffi-bindgen)."
+
+# Its own workspace: a host tool, built with none of the engine.
+[workspace]
+
+[dependencies]
+uniffi = { version = "=0.32.2", features = ["cli"] }
