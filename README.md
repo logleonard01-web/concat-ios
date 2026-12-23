@@ -10,7 +10,14 @@ is licensed under AGPL-3.0-or-later; this project is too. "Concat" is
 upstream's name — see their TRADEMARK.md for what that means for
 distribution. Nothing here is an official build.
 
-## What works today (v0.1.0)
+## What works today (v0.2.0)
+
+The edit itself runs on upstream's real engine — `concat-doc`, the
+document model and edit commands every Concat shell drives — linked
+into the app as a Rust static library (see "The Rust core" below).
+The header badge says "Rust engine" when it is answering, and it is:
+the engine is only selected after it has opened the project and
+answered a state call for real.
 
 A real, native editing shell — not a mockup:
 
@@ -55,8 +62,7 @@ This port mirrors that exactly:
 |---|---|---|
 | Shell | Kotlin + Compose | Swift + SwiftUI |
 | Engine boundary | `EngineBridge` → `EditorApi.call(json)` | `EngineBridge.call(json)` (EngineBridge.swift) |
-| Engine today | Rust `concat-mobile` via UniFFI, fake as fallback | `LocalEngine` — the stand-in: in-memory model + project.json |
-| Engine later | — | `NativeEngine` behind the same protocol, via UniFFI Swift bindings |
+| Engine today | Rust `concat-mobile` via UniFFI, fake as fallback | `NativeEngine` — upstream `concat-doc` (document + commands + its file format) via UniFFI Swift bindings; `LocalEngine` stand-in as fallback |
 | Media work | engine (ffmpeg pipeline) + shell caches | AVFoundation (probe, thumbnails, preview, export) |
 
 Stubbed / not yet present, compared to upstream: multi-track lanes,
@@ -67,53 +73,57 @@ one lane of trimmed clips — the subset the shell drives for now.
 
 ## The Rust core: status
 
-**Not linked yet.** The path is clear — `concat-mobile` already exports
-its surface through UniFFI (`uniffi::setup_scaffolding!()`), and UniFFI
-generates Swift bindings from the same definition — but real blockers
-stand in front of it:
+**The document engine is linked.** `engine/` in this repo is a small
+crate, `concat-ios-engine`, that holds a real
+`concat_doc::Document<Model>` and edits it only through
+`concat_doc::commands` (AddMedia, AddClip, TrimClip, SplitClips,
+MoveClips, RemoveClips, RenameTimeline) — the same commands the
+desktop and Android shells drive. It persists in the engine's own
+file format (`engine-project.concat` in the project folder). The
+crate builds as a static library for `aarch64-apple-ios`; the UniFFI
+Swift bindings generated from it are in `Concat/Engine/`, and
+`engine/build-engine.sh` reproduces the whole thing (upstream
+checkout beside this repo, its pinned Rust 1.95.0 toolchain with the
+iOS target added). A host-side test (`engine/tests/protocol.rs`)
+drives the shell's full command set against the real document.
 
-1. The crate is `crate-type = ["cdylib"]`; iOS needs `staticlib` added
-   and an XCFramework packaging step.
-2. `concat-mobile` pulls `concat-host` with the `gpu` feature (wgpu)
-   and a preview/render path written against Android surfaces
-   (ANativeWindow via raw-window-handle, JNI in `jni.rs`). iOS needs a
-   CAMetalLayer-backed surface path instead.
-3. `concat-media` decodes through ffmpeg (upstream cross-builds it with
-   `src/scripts/ffmpeg-mobile.sh`, Android-targeted) and hardware decode
-   is set to MediaCodec; iOS needs an iOS ffmpeg build and VideoToolbox.
-4. `concat-speech` (whisper) and other C/C++ dependencies need iOS
-   cross-builds too.
+Per upstream crate, for `aarch64-apple-ios`:
 
-Also note: the session that scaffolded this port was barred by a system
-security check from building the cloned upstream tree at all, so not
-even a trial `cargo build --target aarch64-apple-ios` has been run yet.
-That check needs the project owner's explicit go-ahead before any
-upstream build happens on this machine.
+- `concat-core` ✅ and `concat-doc` ✅ compile (std-only / serde-only).
+- `concat-media` ❌ — its dependency tree's C++ build scripts need an
+  Apple cross toolchain this Linux machine does not have
+  (`concat-stretch`: cc-rs cannot find `clang++` or `xcrun`), and
+  behind that, ffmpeg-sys needs an iOS-built FFmpeg.
+- `concat-host`, `concat-api`, `concat-export`, `concat-speech`,
+  `concat-mobile` ❌ — all depend on `concat-media`; the mobile crate
+  adds a wgpu/Android-surface preview path and JNI on top.
+
+So the full `concat-mobile` (host sessions, playback, GPU preview)
+is not linked; media bytes are still AVFoundation's job in this
+shell. What is upstream's, genuinely, is the edit: the document,
+its checked transactions, and its file format.
 
 ## Building
 
-Swift can't be compiled on the Linux machine this was written on; the
-first compile happens in GitHub Actions, like the sibling Medic
-project:
+Swift can't be compiled on the Linux machine this was written on;
+the compile happens in GitHub Actions, like the sibling Medic project:
 
-1. Add the build workflow (kept outside this repo because the pushing
-   token lacks the `workflow` scope): create
-   `.github/workflows/build-ipa.yml` in the web UI with the contents of
-   `build-ipa.yml.local` from the workspace.
-2. Push or run the workflow manually. It builds unsigned and uploads
-   `Concat-unsigned.ipa` as the `Concat-unsigned-ipa` artifact.
-3. Sign with Feather (or your usual signer) and install.
+1. Push to main (or run the "Build Unsigned IPA" workflow manually).
+   It builds unsigned and uploads `Concat-unsigned.ipa` as the
+   `Concat-unsigned-ipa` artifact. The Rust static library the app
+   links is committed under `Concat/Engine/`; rebuild it with
+   `engine/build-engine.sh` when the engine crate changes.
+2. Sign with Feather (or your usual signer) and install.
 
 Requires iOS 16+. Bundle id `com.logan.concat`.
 
 ## Next steps
 
-1. Land the workflow, fix whatever the first Actions compile reports.
-2. On-device pass: import/trim/export with real footage, incl. portrait
-   and 4K clips.
-3. Get the owner's go-ahead to build upstream code, then attempt
-   `cargo build -p concat-mobile --target aarch64-apple-ios` with
-   `staticlib` added; document ffmpeg/wgpu fallout and stage the
-   UniFFI Swift bindings behind `NativeEngine`.
-4. Multi-lane timeline and split-at-playhead refinements in the shell;
-   filmstrip thumbnails along each clip card.
+1. On-device pass on v0.2.0: import/trim/export with real footage,
+   incl. portrait and 4K clips; confirm the badge reads "Rust engine".
+2. Multi-lane timeline in the shell — the document already holds
+   lanes; the bridge projection is the one-lane limit now.
+3. An undo verb in the bridge protocol, over the document's History.
+4. The concat-mobile wall (host/playback/preview) would need a Mac
+   or macOS CI runner for the C/C++ deps, an iOS FFmpeg build, and a
+   CAMetalLayer surface path — a project of its own, not a patch.
