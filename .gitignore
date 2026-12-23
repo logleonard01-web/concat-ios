@@ -1,2 +1,7 @@
+build/
+DerivedData/
+*.ipa
+.DS_Store
+xcuserdata/
 engine/target/
 engine/bindgen/target/
