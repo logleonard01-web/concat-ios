@@ -47,6 +47,27 @@ programmatically: `runCommand(_:)` sends a command over the serial
 console and hands back its output. Setup's shell check is the first
 user of that channel; the editor does not drive the Linux yet.
 
+### Fast start: the state snapshot (v0.3.2)
+
+A cold boot takes ~11 s of emulation before the shell answers. So
+when a cold boot proves itself, the app captures a full v86 state
+snapshot (`save_state()`) — the guest frozen at its shell prompt —
+into `Documents/ConcatProject/linux-state.bin` (**44.6 MB** at the
+shipped 128 MB RAM size; v86 stores only the state the guest actually
+touched). Later boots fetch that file through the scheme handler and
+`restore_state()` it instead of booting: in the Node harness the
+probe was answered **0.66 s** after construction, against **11.5 s**
+cold — and the restored guest then executed fresh commands, so it is
+genuinely alive, not replaying output.
+
+The snapshot is trusted only while the bundled Linux files are
+exactly the ones it was captured against (a byte-total fingerprint
+in `linux-state.json`); an app update that changes them discards it,
+the next boot cold-boots and captures a fresh one. A restore that
+fails or doesn't answer within 30 s is likewise dropped for a cold
+boot. The snapshot is an optimisation only — Setup completes and the
+Linux works with or without it.
+
 ## Import reliability (v0.3.1)
 
 v0.3.0's import path could fail without saying anything — a picked

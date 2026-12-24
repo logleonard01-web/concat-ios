@@ -67,7 +67,13 @@ struct SetupView: View {
                 setStep(2, status: .active)
             case .ready:
                 setStep(2, status: .done)
-                finishSetup()
+                setStep(3, status: .active,
+                        detail: linux.bootedFromSnapshot
+                            ? "Fast-start snapshot already saved — finishing up"
+                            : "Saving a fast-start snapshot of the Linux")
+                linux.saveSnapshot { ok in
+                    finishSetup(snapshotSaved: ok)
+                }
             case .failed(let message):
                 if steps[1].status == .active { setStep(1, status: .failed) }
                 if steps[2].status == .active { setStep(2, status: .failed) }
@@ -318,15 +324,19 @@ struct SetupView: View {
         linux.start()
     }
 
-    private func finishSetup() {
-        // Step 4: leave a record of what was set up, then finish.
-        setStep(3, status: .active)
+    private func finishSetup(snapshotSaved: Bool) {
+        // Step 4: leave a record of what was set up, then finish. The
+        // snapshot outcome is recorded but never blocks completion —
+        // it is a fast-start optimisation, not a requirement.
         let check = LinuxBundle.verify()
         let record: [String: Any] = [
             "completedAt": ISO8601DateFormatter().string(from: Date()),
             "appVersion": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?",
             "linuxImage": "buildroot-bzimage68.bin — Buildroot, Linux 6.8.12 (i686)",
             "linuxBytes": check.totalBytes,
+            "linuxBootedFromSnapshot": linux.bootedFromSnapshot,
+            "linuxSnapshotSaved": snapshotSaved,
+            "linuxSnapshotBytes": LinuxStateStore.savedStateBytes,
         ]
         if let data = try? JSONSerialization.data(withJSONObject: record, options: [.prettyPrinted, .sortedKeys]) {
             try? data.write(to: ProjectStore.root.appendingPathComponent("setup-info.json"))

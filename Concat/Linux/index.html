@@ -4,7 +4,22 @@
      files). There is deliberately no visible UI here: the emulator is
      background infrastructure. Setup watches the serial console to know
      when Linux has booted, and proves the shell works with an echo
-     round-trip. Nothing on this page is user-facing. -->
+     round-trip. Nothing on this page is user-facing.
+
+     Two boot modes, chosen by the app through the page URL:
+       (no query)     cold boot from the bundled image, then the shell
+                      probe. After a cold boot the app may ask for a
+                      state snapshot (concatLinuxSaveState).
+       ?mode=restore  load linux-state.bin (served by the scheme
+                      handler from the app's storage, not the bundle),
+                      restore_state() it, run, and probe immediately —
+                      the guest was snapshotted sitting at its shell
+                      prompt, so there is no boot output to wait for.
+                      Any failure posts "restoreFailed" and the app
+                      falls back to a cold boot.
+     Every message carries the boot generation ("gen") the app put in
+     the URL, so a reloaded page's predecessor can never complete the
+     wrong boot. -->
 <html>
 <head>
 <meta charset="utf-8">
@@ -15,6 +30,10 @@
 <script>
 "use strict";
 
+var params = new URLSearchParams(location.search);
+var bootGen = parseInt(params.get("gen") || "0", 10);
+var restoreMode = params.get("mode") === "restore";
+
 var serialText = "";
 var flushedLength = 0;
 var probeSent = false;
@@ -23,6 +42,7 @@ var readyPosted = false;
 var pendingRuns = {}; // id -> offset into serialText where the command was sent
 
 function post(obj) {
+    obj.gen = bootGen;
     if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.linux) {
         window.webkit.messageHandlers.linux.postMessage(obj);
     }
@@ -36,7 +56,7 @@ var emulator = new V86({
     vga_bios: { url: "vgabios.bin" },
     bzimage: { url: "buildroot-bzimage68.bin" },
     cmdline: "tsc=reliable mitigations=off random.trust_cpu=on console=ttyS0",
-    autostart: true,
+    autostart: !restoreMode,
     disable_keyboard: true,
     disable_mouse: true
 });
@@ -45,6 +65,37 @@ window.emulator = emulator;
 emulator.add_listener("serial0-output-byte", function (byte) {
     serialText += String.fromCharCode(byte);
 });
+
+function sendProbe() {
+    if (probeSent) return;
+    probeSent = true;
+    if (!promptPosted) { promptPosted = true; post({ type: "prompt" }); }
+    emulator.serial0_send("echo CONCAT_SETUP_OK_$((20+22))\n");
+}
+
+if (restoreMode) {
+    emulator.add_listener("emulator-ready", function () {
+        var xhr = new XMLHttpRequest();
+        xhr.open("GET", "linux-state.bin", true);
+        xhr.responseType = "arraybuffer";
+        xhr.onload = function () {
+            if (xhr.status !== 200 || !xhr.response || xhr.response.byteLength === 0) {
+                post({ type: "restoreFailed" });
+                return;
+            }
+            emulator.restore_state(xhr.response).then(function () {
+                emulator.run();
+                // The snapshot was taken at a live shell prompt, so
+                // probe at once instead of waiting for prompt text.
+                sendProbe();
+            }, function () {
+                post({ type: "restoreFailed" });
+            });
+        };
+        xhr.onerror = function () { post({ type: "restoreFailed" }); };
+        xhr.send();
+    });
+}
 
 setInterval(function () {
     if (serialText.length > flushedLength) {
@@ -57,9 +108,7 @@ setInterval(function () {
     // result ("..._42") can only appear in real output, never in the
     // echoed input line.
     if (!probeSent && /(^|\n)[^\n]*[%#] $/.test(serialText.slice(-40))) {
-        probeSent = true;
-        if (!promptPosted) { promptPosted = true; post({ type: "prompt" }); }
-        emulator.serial0_send("echo CONCAT_SETUP_OK_$((20+22))\n");
+        sendProbe();
     }
     if (!readyPosted && serialText.indexOf("CONCAT_SETUP_OK_42") !== -1) {
         readyPosted = true;
@@ -72,6 +121,15 @@ setInterval(function () {
             delete pendingRuns[id];
         }
     }
+    // Keep the serial buffer bounded on long sessions: once the probe
+    // has been answered and no command is in flight, everything but a
+    // tail is dead history (pending run offsets index into this text,
+    // so trimming is only safe with none in flight).
+    if (readyPosted && serialText.length > 1048576 &&
+        Object.keys(pendingRuns).length === 0) {
+        serialText = serialText.slice(-8192);
+        flushedLength = serialText.length;
+    }
 }, 200);
 
 // Programmatic command channel: the app sends a command, the output up
@@ -79,6 +137,37 @@ setInterval(function () {
 window.concatLinuxRun = function (id, command) {
     pendingRuns[id] = serialText.length;
     emulator.serial0_send(command + "\n");
+};
+
+// Snapshot channel: the app asks, the emulator's full state is posted
+// back as base64 chunks (256 KB of state per message) between
+// stateBegin/stateEnd, for the app to store and hand back as
+// linux-state.bin on a later restore boot.
+window.concatLinuxSaveState = function () {
+    emulator.save_state().then(function (buffer) {
+        var bytes = new Uint8Array(buffer);
+        var CHUNK = 256 * 1024;
+        var seq = 0;
+        post({ type: "stateBegin", total: bytes.length });
+        function sendChunk() {
+            if (seq * CHUNK >= bytes.length) {
+                post({ type: "stateEnd" });
+                return;
+            }
+            var slice = bytes.subarray(seq * CHUNK, (seq + 1) * CHUNK);
+            var bin = "";
+            var STEP = 32768;
+            for (var i = 0; i < slice.length; i += STEP) {
+                bin += String.fromCharCode.apply(null, slice.subarray(i, i + STEP));
+            }
+            post({ type: "stateChunk", seq: seq, data: btoa(bin) });
+            seq++;
+            setTimeout(sendChunk, 0);
+        }
+        sendChunk();
+    }, function () {
+        post({ type: "stateFailed" });
+    });
 };
 
 window.concatLinuxStop = function () {
