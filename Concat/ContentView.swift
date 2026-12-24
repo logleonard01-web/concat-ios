@@ -7,11 +7,26 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+/// One active sheet at a time. Two `.sheet` modifiers on the same view
+/// silently swallow each other in SwiftUI — the photo picker never
+/// presented while the share sheet was also attached here — so both
+/// sheets are routed through this single enum-driven presentation.
+enum ActiveSheet: Identifiable {
+    case photos
+    case share(URL)
+
+    var id: String {
+        switch self {
+        case .photos: return "photos"
+        case .share(let url): return "share-\(url.path)"
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var model = EditorViewModel()
-    @State private var showingPhotoPicker = false
+    @State private var activeSheet: ActiveSheet?
     @State private var showingFilePicker = false
-    @State private var showingShare = false
 
     var body: some View {
         ZStack {
@@ -28,8 +43,13 @@ struct ContentView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showingPhotoPicker) {
-            PhotoVideoPicker { url in model.addMedia(fileURL: url) }
+        .sheet(item: $activeSheet) { sheet in
+            switch sheet {
+            case .photos:
+                PhotoVideoPicker { url in model.addMedia(fileURL: url) }
+            case .share(let url):
+                ShareSheet(items: [url])
+            }
         }
         .fileImporter(isPresented: $showingFilePicker,
                       allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie],
@@ -38,11 +58,8 @@ struct ContentView: View {
                 for url in urls { model.importFromFiles(url) }
             }
         }
-        .sheet(isPresented: $showingShare) {
-            if let url = model.exportedURL { ShareSheet(items: [url]) }
-        }
         .onChange(of: model.exportedURL) { url in
-            if url != nil { showingShare = true }
+            if let url { activeSheet = .share(url) }
         }
         .alert("Something went wrong", isPresented: errorBinding) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
@@ -272,7 +289,7 @@ struct ContentView: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            toolbarButton("photo.on.rectangle.angled", "Photos") { showingPhotoPicker = true }
+            toolbarButton("photo.on.rectangle.angled", "Photos") { activeSheet = .photos }
             toolbarButton("folder", "Files") { showingFilePicker = true }
             if model.isImporting {
                 ProgressView().tint(Theme.accent)

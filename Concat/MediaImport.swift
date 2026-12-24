@@ -60,11 +60,28 @@ struct PhotoVideoPicker: UIViewControllerRepresentable {
         func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
             parent.dismiss()
             for result in results {
-                result.itemProvider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
+                let provider = result.itemProvider
+                provider.loadFileRepresentation(forTypeIdentifier: UTType.movie.identifier) { url, _ in
                     // The temporary file exists only inside this callback:
                     // copy it into the project before doing anything else.
-                    guard let url, let copied = MediaFiles.copyIntoProject(from: url) else { return }
-                    DispatchQueue.main.async { self.parent.onPick(copied) }
+                    if let url, let copied = MediaFiles.copyIntoProject(from: url) {
+                        DispatchQueue.main.async { self.parent.onPick(copied) }
+                        return
+                    }
+                    // Fallback for items with no file representation
+                    // (e.g. iCloud-only videos): pull the data and stage
+                    // it in a temp file, then copy that in.
+                    provider.loadDataRepresentation(forTypeIdentifier: UTType.movie.identifier) { data, _ in
+                        guard let data else { return }
+                        let ext = provider.registeredTypeIdentifiers
+                            .compactMap { UTType($0)?.preferredFilenameExtension }.first ?? "mov"
+                        let tmp = FileManager.default.temporaryDirectory
+                            .appendingPathComponent("\(UUID().uuidString).\(ext)")
+                        guard (try? data.write(to: tmp)) != nil,
+                              let copied = MediaFiles.copyIntoProject(from: tmp) else { return }
+                        try? FileManager.default.removeItem(at: tmp)
+                        DispatchQueue.main.async { self.parent.onPick(copied) }
+                    }
                 }
             }
         }
