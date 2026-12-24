@@ -149,10 +149,15 @@ enum StillVideo {
             AVVideoHeightKey: height,
         ])
         input.expectsMediaDataInRealTime = false
+        // The frame buffers are 32BGRA on purpose: the CGContext below
+        // draws with premultipliedFirst | byteOrder32Little, which
+        // lays out bytes as B,G,R,A. Declaring 32ARGB here instead
+        // made the encoder swap red and blue — every photo clip came
+        // out blue (fixed in v0.3.2 after Logan's v0.3.1 test).
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(
             assetWriterInput: input,
             sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
             ])
@@ -179,14 +184,14 @@ enum StillVideo {
             let attributes: [String: Any] = [
                 kCVPixelBufferCGImageCompatibilityKey as String: true,
                 kCVPixelBufferCGBitmapContextCompatibilityKey as String: true,
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32ARGB,
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
                 kCVPixelBufferWidthKey as String: width,
                 kCVPixelBufferHeightKey as String: height,
             ]
             var created: CVPixelBuffer?
             let status = CVPixelBufferCreate(
                 kCFAllocatorDefault, width, height,
-                kCVPixelFormatType_32ARGB, attributes as CFDictionary, &created)
+                kCVPixelFormatType_32BGRA, attributes as CFDictionary, &created)
             return status == kCVReturnSuccess ? created : nil
         }
 
