@@ -10,6 +10,43 @@ is licensed under AGPL-3.0-or-later; this project is too. "Concat" is
 upstream's name — see their TRADEMARK.md for what that means for
 distribution. Nothing here is an official build.
 
+## First-run Setup and the built-in Linux (v0.3.0)
+
+On first launch Concat asks one question — **"do you have 10 mins"** —
+and means it:
+
+- **Yes** runs the full Setup: the project workspace is prepared, the
+  bundled Linux files are verified byte-for-byte against what's in the
+  app, the built-in Linux is booted for real, and its shell has to
+  answer a test command before Setup calls itself done. Each step shows
+  the machine's actual progress (the boot step displays the guest's own
+  latest console line). If any step fails, Setup says so and offers a
+  retry or a skip — there is no fake progress bar.
+- **No** goes straight into the editor. Nothing is half-installed; the
+  question simply comes back on the next launch.
+- Once Setup has completed it never appears again. A record of it
+  (`setup-info.json`: date, app version, image, size) sits in
+  `Documents/ConcatProject/`.
+
+The Linux itself is the [v86](https://github.com/copy/v86) x86
+emulator (WebAssembly, BSD-2 — see `Concat/Linux/V86-LICENSE.txt`)
+running v86's Buildroot image (`buildroot-bzimage68.bin`, Linux
+6.8.12 i686, BusyBox userland with Lua/curl/telnet), booted from a
+WKWebView via a custom URL scheme handler (`concat-linux://`, correct
+MIME types, `application/wasm` included) — fully offline, everything
+bundled. Total added size ≈ **14 MB** (image 9.6 MB, emulator + wasm
+≈ 4.4 MB, BIOS 0.2 MB). Boot was verified headlessly under Node with
+the same serial-console detection the app uses: the guest reaches a
+root shell and executes commands (`uname -a` →
+`Linux (none) 6.8.12 … i686 GNU/Linux`).
+
+**There is no terminal.** After Setup there is no Linux button, menu,
+or hidden screen anywhere in the app — the emulator is background
+infrastructure. The app side (`LinuxRuntime`) talks to it
+programmatically: `runCommand(_:)` sends a command over the serial
+console and hands back its output. Setup's shell check is the first
+user of that channel; the editor does not drive the Linux yet.
+
 ## What works today (v0.2.2)
 
 The edit itself runs on upstream's real engine — `concat-doc`, the
