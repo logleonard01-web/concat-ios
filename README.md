@@ -123,6 +123,12 @@ A real, native editing shell — not a mockup:
   .mp4), preserving the first clip's orientation, with a progress
   overlay and a share sheet for the result. Exports land in
   `Documents/ConcatProject/exports`.
+- **Preview framing** (v0.3.3): the preview uses its own video
+  composition — one instruction per clip, each clip aspect-fit and
+  centered on the first clip's canvas (`FrameFitter` in
+  FrameFitting.swift) — instead of the export builder's single
+  first-clip transform, which pushed differently-sized later clips
+  (photos) into a corner of the preview. Export framing is unchanged.
 - **Persistence**: the project (clip order + trims) is saved as JSON
   after every edit and restored on launch.
 

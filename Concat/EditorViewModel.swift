@@ -273,7 +273,15 @@ final class EditorViewModel: ObservableObject {
     func deleteSelected() {
         guard let clip = selectedClip else { return }
         send(#"{"cmd":"removeClip","id":"\#(clip.id.uuidString)"}"#)
-        try? FileManager.default.removeItem(at: ProjectStore.mediaURL(clip.fileName))
+        // Split clips share one media file (a split references the
+        // same fileName twice). Delete the file only once no clip
+        // left on the timeline points at it — removing it while a
+        // split sibling still references it would break that clip's
+        // thumbnail, preview and export. (send() has already applied
+        // the engine's reply, so project.clips is post-delete here.)
+        if !project.clips.contains(where: { $0.fileName == clip.fileName }) {
+            try? FileManager.default.removeItem(at: ProjectStore.mediaURL(clip.fileName))
+        }
         thumbnails[clip.id] = nil
         if selectedClipID == clip.id { selectedClipID = project.clips.first?.id }
         schedulePreviewRebuild()
@@ -321,11 +329,22 @@ final class EditorViewModel: ObservableObject {
         }
     }
 
-    func seekTo(_ seconds: Double) {
+    /// Seeks the preview. An exact seek lands on the precise frame —
+    /// what a tap or a finished scrub wants. A non-exact seek lets
+    /// the player land within a small window around the target,
+    /// which is what keeps a slider drag responsive: demanding the
+    /// exact frame on every tick of a scrub makes the player decode
+    /// its way to each intermediate position and the preview stutters.
+    func seekTo(_ seconds: Double, exact: Bool = true) {
         let clamped = max(0, min(seconds, max(0, totalDuration - 0.01)))
         playhead = clamped
-        player.seek(to: CMTime(seconds: clamped, preferredTimescale: 600),
-                    toleranceBefore: .zero, toleranceAfter: .zero)
+        let target = CMTime(seconds: clamped, preferredTimescale: 600)
+        if exact {
+            player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero)
+        } else {
+            let tolerance = CMTime(seconds: 0.25, preferredTimescale: 600)
+            player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
+        }
     }
 
     private func setUpPlayerObservers() {
@@ -362,10 +381,12 @@ final class EditorViewModel: ObservableObject {
                 let composition = try await Exporter.makeComposition(clips: clips)
                 if Task.isCancelled { return }
                 let item = AVPlayerItem(asset: composition)
-                if let first = clips.first {
-                    item.videoComposition = await Exporter.makeVideoComposition(
-                        for: composition, firstClip: first)
-                }
+                // The preview has its own video composition (per-clip
+                // fit transforms); the export builder's single
+                // first-clip transform misplaces later clips here.
+                // Export keeps its own builder — see Exporter.
+                item.videoComposition = await Exporter.makePreviewVideoComposition(
+                    for: composition, clips: clips)
                 player.replaceCurrentItem(with: item)
                 let target = min(position, max(0, totalDuration - 0.01))
                 _ = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),

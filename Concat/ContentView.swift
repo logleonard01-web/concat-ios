@@ -27,6 +27,10 @@ struct ContentView: View {
     @StateObject private var model = EditorViewModel()
     @State private var activeSheet: ActiveSheet?
     @State private var showingFilePicker = false
+    /// True while the transport slider is being dragged, so seeks
+    /// during the drag can be approximate (responsive) and only the
+    /// final landing seek is exact.
+    @State private var scrubbing = false
 
     var body: some View {
         ZStack {
@@ -158,8 +162,12 @@ struct ContentView: View {
             Slider(
                 value: Binding(
                     get: { model.playhead },
-                    set: { model.seekTo($0) }),
-                in: 0...max(model.totalDuration, 0.01)
+                    set: { model.seekTo($0, exact: !scrubbing) }),
+                in: 0...max(model.totalDuration, 0.01),
+                onEditingChanged: { editing in
+                    scrubbing = editing
+                    if !editing { model.seekTo(model.playhead) }
+                }
             )
             .tint(Theme.accent)
             .disabled(model.project.clips.isEmpty)
@@ -233,6 +241,20 @@ struct ContentView: View {
 
     // MARK: - Selected clip inspector
 
+    /// Position of the selected clip on the timeline (0 when there is
+    /// no selection — the inspector is hidden then anyway).
+    private var clipIndex: Int {
+        guard let clip = model.selectedClip else { return 0 }
+        return model.project.clips.firstIndex(where: { $0.id == clip.id }) ?? 0
+    }
+
+    /// Mirrors splitAtPlayhead's own guard, so the Split button can
+    /// show the state instead of silently doing nothing on tap.
+    private func canSplit(_ clip: EditClip) -> Bool {
+        let local = model.playhead - model.startOffset(of: clip)
+        return local > 0.05 && local < clip.duration - 0.05
+    }
+
     @ViewBuilder
     private var inspector: some View {
         if let clip = model.selectedClip {
@@ -247,16 +269,24 @@ struct ContentView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundColor(Theme.muted)
                 }
-                trimRow(title: "In", value: clip.trimStart, range: 0...(clip.trimEnd - 0.1)) { v in
+                TrimRow(title: "In", value: clip.trimStart, range: 0...(clip.trimEnd - 0.1)) { v in
                     model.trimSelected(start: v, end: clip.trimEnd)
                 }
-                trimRow(title: "Out", value: clip.trimEnd, range: (clip.trimStart + 0.1)...clip.sourceDuration) { v in
+                TrimRow(title: "Out", value: clip.trimEnd, range: (clip.trimStart + 0.1)...clip.sourceDuration) { v in
                     model.trimSelected(start: clip.trimStart, end: v)
                 }
                 HStack(spacing: 10) {
-                    inspectorButton("chevron.left", "Back") { model.moveSelected(by: -1) }
-                    inspectorButton("chevron.right", "Fwd") { model.moveSelected(by: 1) }
-                    inspectorButton("scissors", "Split") { model.splitAtPlayhead() }
+                    // Disabled states mirror the model's own guards:
+                    // Back/Fwd do nothing at the ends of the timeline,
+                    // and Split does nothing unless the playhead is
+                    // inside this clip — a greyed button says so,
+                    // where a live-looking one just ate the tap.
+                    inspectorButton("chevron.left", "Back",
+                                    disabled: clipIndex == 0) { model.moveSelected(by: -1) }
+                    inspectorButton("chevron.right", "Fwd",
+                                    disabled: clipIndex >= model.project.clips.count - 1) { model.moveSelected(by: 1) }
+                    inspectorButton("scissors", "Split",
+                                    disabled: !canSplit(clip)) { model.splitAtPlayhead() }
                     Spacer()
                     Button(role: .destructive) { model.deleteSelected() } label: {
                         Label("Delete", systemImage: "trash")
@@ -267,26 +297,13 @@ struct ContentView: View {
             }
             .padding(14)
             .background(Theme.bg)
+            // Fresh view state per clip: the trim sliders' drafts
+            // belong to the clip they were dragged on.
+            .id(clip.id)
         }
     }
 
-    private func trimRow(title: String, value: Double, range: ClosedRange<Double>,
-                         onChange: @escaping (Double) -> Void) -> some View {
-        HStack(spacing: 10) {
-            Text(title)
-                .font(.caption.bold())
-                .foregroundColor(Theme.muted)
-                .frame(width: 26, alignment: .leading)
-            Slider(value: Binding(get: { value }, set: onChange), in: range, step: 0.05)
-                .tint(Theme.accent)
-            Text(TimeFmt.string(value))
-                .font(.caption.monospacedDigit())
-                .foregroundColor(Theme.muted)
-                .frame(width: 46, alignment: .trailing)
-        }
-    }
-
-    private func inspectorButton(_ icon: String, _ label: String,
+    private func inspectorButton(_ icon: String, _ label: String, disabled: Bool = false,
                                  action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(label, systemImage: icon)
@@ -297,6 +314,8 @@ struct ContentView: View {
                 .foregroundColor(Theme.text)
                 .clipShape(Capsule())
         }
+        .disabled(disabled)
+        .opacity(disabled ? 0.45 : 1)
     }
 
     // MARK: - Bottom toolbar
@@ -350,6 +369,48 @@ struct ContentView: View {
             .padding(24)
             .background(Theme.surface)
             .clipShape(RoundedRectangle(cornerRadius: 14))
+        }
+    }
+}
+
+/// One trim slider (In or Out) in the clip inspector.
+///
+/// Dragging used to commit on every tick: each intermediate value
+/// was an engine round-trip (JSON encode, FFI call, project decode)
+/// plus a queued preview rebuild, for the whole length of the drag.
+/// The slider now holds a local draft while it is dragged and
+/// commits once, when the drag ends — the end state is identical,
+/// the storm of intermediate edits is gone. The inspector view is
+/// keyed by clip id, so a draft can never leak onto another clip.
+private struct TrimRow: View {
+    let title: String
+    let value: Double
+    let range: ClosedRange<Double>
+    let onCommit: (Double) -> Void
+
+    @State private var draft: Double?
+
+    var body: some View {
+        let shown = draft ?? value
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.caption.bold())
+                .foregroundColor(Theme.muted)
+                .frame(width: 26, alignment: .leading)
+            Slider(
+                value: Binding(get: { shown }, set: { draft = $0 }),
+                in: range, step: 0.05,
+                onEditingChanged: { editing in
+                    if !editing, let draft {
+                        onCommit(min(max(draft, range.lowerBound), range.upperBound))
+                        self.draft = nil
+                    }
+                })
+                .tint(Theme.accent)
+            Text(TimeFmt.string(shown))
+                .font(.caption.monospacedDigit())
+                .foregroundColor(Theme.muted)
+                .frame(width: 46, alignment: .trailing)
         }
     }
 }

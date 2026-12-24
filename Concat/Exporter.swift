@@ -103,6 +103,81 @@ enum Exporter {
         return videoComposition
     }
 
+    /// Preview-only video composition: one instruction per clip, each
+    /// carrying the transform that fits THAT clip centered on the
+    /// canvas (the canvas is the first clip's display size — the same
+    /// canvas policy as the export builder above).
+    ///
+    /// Why the preview does not use the builder above: that builder
+    /// sets ONE layer transform for the whole timeline, computed from
+    /// the first clip, and the preview applies it to every segment.
+    /// For any later clip whose display size differs from the first
+    /// clip's, that mapping neither scales nor centers — the segment
+    /// is drawn through the first clip's transform at its own natural
+    /// size, anchored at the canvas origin. Concretely (verified by
+    /// the host-side check in framefit_check.py): a 1920×1440 photo
+    /// after a portrait video is mapped to the rect (-360, 0,
+    /// 1440×1920) on the 1080×1920 canvas — rotated by the video's
+    /// matrix and hanging off the edge, i.e. shoved into a corner and
+    /// clipped; a smaller photo sits unscaled in the corner. Per-clip
+    /// instructions are the fix. For the first clip, FrameFitter's
+    /// result is exactly the transform the shared builder computes,
+    /// so single-clip previews are unchanged.
+    ///
+    /// The export path deliberately keeps the builder above, byte for
+    /// byte: exported framing is confirmed good and is not this
+    /// change's business.
+    static func makePreviewVideoComposition(
+        for composition: AVMutableComposition, clips: [EditClip]
+    ) async -> AVMutableVideoComposition? {
+        guard let compTrack = composition.tracks(withMediaType: .video).first,
+              let first = clips.first,
+              let canvas = await displaySize(of: first),
+              canvas.width > 0, canvas.height > 0 else { return nil }
+
+        var instructions: [AVMutableVideoCompositionInstruction] = []
+        var cursor = CMTime.zero
+        for clip in clips {
+            let duration = CMTime(seconds: clip.duration, preferredTimescale: timescale)
+            guard duration > .zero,
+                  let source = await videoTrack(of: clip),
+                  let naturalSize = try? await source.load(.naturalSize),
+                  let transform = try? await source.load(.preferredTransform)
+            else { return nil }
+            let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compTrack)
+            layerInstruction.setTransform(
+                FrameFitter.fitTransform(naturalSize: naturalSize,
+                                         preferredTransform: transform,
+                                         canvas: canvas),
+                at: .zero)
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: cursor, duration: duration)
+            instruction.layerInstructions = [layerInstruction]
+            instructions.append(instruction)
+            cursor = cursor + duration
+        }
+
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.instructions = instructions
+        videoComposition.renderSize = canvas
+        videoComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        return videoComposition
+    }
+
+    private static func videoTrack(of clip: EditClip) async -> AVAssetTrack? {
+        let asset = AVURLAsset(url: ProjectStore.mediaURL(clip.fileName))
+        let tracks = try? await asset.loadTracks(withMediaType: .video)
+        return tracks?.first
+    }
+
+    private static func displaySize(of clip: EditClip) async -> CGSize? {
+        guard let track = await videoTrack(of: clip),
+              let naturalSize = try? await track.load(.naturalSize),
+              let transform = try? await track.load(.preferredTransform) else { return nil }
+        return FrameFitter.displaySize(naturalSize: naturalSize,
+                                       preferredTransform: transform)
+    }
+
     /// Renders the edit to an .mp4 in the project's exports folder.
     /// `onProgress` is called on the main actor with 0...1.
     static func export(
