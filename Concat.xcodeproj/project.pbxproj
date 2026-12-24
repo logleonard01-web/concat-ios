@@ -264,6 +264,24 @@
 					"$(inherited)",
 					"$(SRCROOT)/Concat/Engine",
 				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					Security,
+					"-lz",
+					"-liconv",
+					"-lc++",
+				);
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Concat/Engine/FFI";
 				MARKETING_VERSION = 0.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.logan.concat;
@@ -297,6 +315,24 @@
 				LIBRARY_SEARCH_PATHS = (
 					"$(inherited)",
 					"$(SRCROOT)/Concat/Engine",
+				);
+				OTHER_LDFLAGS = (
+					"$(inherited)",
+					"-framework",
+					VideoToolbox,
+					"-framework",
+					AudioToolbox,
+					"-framework",
+					CoreMedia,
+					"-framework",
+					CoreVideo,
+					"-framework",
+					AVFoundation,
+					"-framework",
+					Security,
+					"-lz",
+					"-liconv",
+					"-lc++",
 				);
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Concat/Engine/FFI";
 				MARKETING_VERSION = 0.2.2;

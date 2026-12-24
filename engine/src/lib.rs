@@ -19,10 +19,15 @@
 // thumbnails, preview, export) stays in AVFoundation, exactly as the
 // shell was already built; the document is the edit's source of truth.
 //
-// Not here, because their crates cannot build for iOS in this
-// environment (FFmpeg/wgpu/whisper C and GPU stacks): concat-host
-// sessions and playback, concat-media probing, concat-export rendering.
-// See ../STATUS.md for the per-crate record.
+// Media probing is here when the crate is built with the `media`
+// feature: concat-media (FFmpeg) answers the shell's {"cmd":"probe"}
+// verb. That build needs an FFmpeg for the target (FFMPEG_DIR) and
+// happens in the macOS engine workflow; the default build answers
+// probe with a refusal and the shell falls back to AVFoundation.
+// Not here, because they are host-shaped rather than crate-shaped:
+// concat-host sessions/playback and concat-export rendering (the
+// export request is assembled by concat-host's consolidation and
+// rendered through a GPU session). See ../STATUS.md for the record.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -173,19 +178,42 @@ impl Engine {
     /// What engine this is, for the shell's records: the document-model
     /// crate actually linked, and the upstream release it came from.
     pub fn engine_name(&self) -> String {
-        "concat-doc (upstream Concat 0.2.14) via concat-ios-engine".to_string()
+        #[cfg(feature = "media")]
+        {
+            "concat-doc + concat-media (upstream Concat 0.2.14) via concat-ios-engine"
+                .to_string()
+        }
+        #[cfg(not(feature = "media"))]
+        {
+            "concat-doc (upstream Concat 0.2.14) via concat-ios-engine".to_string()
+        }
     }
 
     /// One JSON request in, one JSON reply out — the shell's
     /// EngineBridge protocol. Never fails as a call: refusals come back
     /// as {"ok":false,"error":...} with the project as it stands.
     pub fn call(&self, request: String) -> String {
-        let mut st = self.state.lock().unwrap();
         let req: Value = match serde_json::from_str(&request) {
             Ok(v) => v,
-            Err(_) => return Self::reply(false, Some("malformed request"), &st),
+            Err(_) => {
+                let st = self.state.lock().unwrap();
+                return Self::reply(false, Some("malformed request"), &st);
+            }
         };
         let cmd = req.get("cmd").and_then(Value::as_str).unwrap_or("");
+        // Probe is not an edit: it is answered from the file alone,
+        // without the document, and its reply carries the media
+        // summary instead of the project.
+        if cmd == "probe" {
+            let path = req.get("path").and_then(Value::as_str).unwrap_or("");
+            return match probe_media(path) {
+                Ok(info) => serde_json::to_string(&json!({ "ok": true, "probe": info }))
+                    .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"encode failed\"}".to_string()),
+                Err(why) => serde_json::to_string(&json!({ "ok": false, "error": why }))
+                    .unwrap_or_else(|_| "{\"ok\":false,\"error\":\"encode failed\"}".to_string()),
+            };
+        }
+        let mut st = self.state.lock().unwrap();
         let result = match cmd {
             "state" => Ok(()),
             "rename" => self.cmd_rename(&mut st, &req),
@@ -205,6 +233,50 @@ impl Engine {
             Err(why) => Self::reply(false, Some(&why), &st),
         }
     }
+}
+
+// ---------------------------------------------------------------------
+// Probe: the engine reading a media file, when it was built to.
+
+/// concat-media's summary of one file, in the shell's JSON shape:
+/// duration in seconds, the first video stream's codec/size/rate, the
+/// default audio stream's codec/rate/channels. Streams that are not
+/// there come back as null.
+#[cfg(feature = "media")]
+fn probe_media(path: &str) -> Result<Value, String> {
+    if path.is_empty() {
+        return Err("bad path".to_string());
+    }
+    let info = concat_media::probe(path).map_err(|e| e.to_string())?;
+    let video = info.video.as_ref().map(|v| {
+        json!({
+            "codec": v.codec,
+            "width": v.width,
+            "height": v.height,
+            "frameRate": 1.0 / v.frame_rate.frame_duration().as_f64(),
+        })
+    });
+    let audio = info.audio.as_ref().map(|a| {
+        json!({
+            "codec": a.codec,
+            "sampleRate": a.sample_rate,
+            "channels": a.channels,
+        })
+    });
+    Ok(json!({
+        "duration": info.duration.map(|d| d.as_f64()),
+        "video": video,
+        "audio": audio,
+    }))
+}
+
+/// Without the `media` feature there is no FFmpeg in this build, so
+/// the honest answer is a refusal — the shell reads it and probes
+/// with AVFoundation instead, exactly as it did before this verb
+/// existed.
+#[cfg(not(feature = "media"))]
+fn probe_media(_path: &str) -> Result<Value, String> {
+    Err("media probe is not compiled into this engine build".to_string())
 }
 
 // ---------------------------------------------------------------------

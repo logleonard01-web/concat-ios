@@ -121,3 +121,25 @@ fn the_shell_protocol_against_the_real_document() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn probe_of_a_missing_file_is_a_clean_refusal() {
+    // Holds in both builds of the crate: without the `media` feature
+    // the verb is not compiled in; with it, FFmpeg cannot open a file
+    // that is not there. Either way the reply is a refusal with a
+    // reason, never a panic and never a project-shaped reply.
+    let dir = std::env::temp_dir().join(format!("concat-ios-engine-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    let storage = dir.to_string_lossy().into_owned();
+
+    let engine = Engine::new(storage).expect("engine opens");
+    let r = reply(&engine, r#"{"cmd":"probe","path":"/nonexistent/nope.mp4"}"#);
+    assert_eq!(r["ok"], false, "probe reply: {r}");
+    let error = r["error"].as_str().expect("refusal carries a reason");
+    assert!(!error.is_empty());
+    #[cfg(not(feature = "media"))]
+    assert!(error.contains("not compiled"), "unexpected refusal: {error}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -23,6 +23,7 @@ protocol EngineBridge: AnyObject {
     var isNativeEngine: Bool { get }
     /// One JSON request in, one JSON reply out.
     /// Requests:  {"cmd":"state"}
+    ///            {"cmd":"probe","path":"<absolute file path>"}
     ///            {"cmd":"addClip","clip":{...EditClip}}
     ///            {"cmd":"removeClip","id":"<uuid>"}
     ///            {"cmd":"moveClip","id":"<uuid>","to":<index>}
@@ -67,6 +68,11 @@ final class LocalEngine: EngineBridge {
         switch cmd {
         case "state":
             break
+        case "probe":
+            // Probing media is the Rust engine's job when it is built
+            // with concat-media in; the stand-in declines, and the
+            // shell falls back to AVFoundation.
+            return Self.reply(ok: false, error: "the local engine cannot probe media", project: project)
         case "rename":
             if let name = req["name"] as? String { project.name = name }
         case "addClip":

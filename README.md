@@ -10,7 +10,7 @@ is licensed under AGPL-3.0-or-later; this project is too. "Concat" is
 upstream's name — see their TRADEMARK.md for what that means for
 distribution. Nothing here is an official build.
 
-## What works today (v0.2.0)
+## What works today (v0.2.2)
 
 The edit itself runs on upstream's real engine — `concat-doc`, the
 document model and edit commands every Concat shell drives — linked
@@ -63,7 +63,7 @@ This port mirrors that exactly:
 | Shell | Kotlin + Compose | Swift + SwiftUI |
 | Engine boundary | `EngineBridge` → `EditorApi.call(json)` | `EngineBridge.call(json)` (EngineBridge.swift) |
 | Engine today | Rust `concat-mobile` via UniFFI, fake as fallback | `NativeEngine` — upstream `concat-doc` (document + commands + its file format) via UniFFI Swift bindings; `LocalEngine` stand-in as fallback |
-| Media work | engine (ffmpeg pipeline) + shell caches | AVFoundation (probe, thumbnails, preview, export) |
+| Media work | engine (ffmpeg pipeline) + shell caches | probe: the engine (concat-media) when it is built with media in, AVFoundation otherwise; thumbnails, preview, export: AVFoundation |
 
 Stubbed / not yet present, compared to upstream: multi-track lanes,
 keyframes, effects/transitions, titles, captions and the AI features
@@ -90,13 +90,23 @@ drives the shell's full command set against the real document.
 Per upstream crate, for `aarch64-apple-ios`:
 
 - `concat-core` ✅ and `concat-doc` ✅ compile (std-only / serde-only).
-- `concat-media` ❌ — its dependency tree's C++ build scripts need an
-  Apple cross toolchain this Linux machine does not have
+- `concat-media` ❌ on the Linux machine this was written on — its
+  dependency tree's C++ build scripts need an Apple cross toolchain
   (`concat-stretch`: cc-rs cannot find `clang++` or `xcrun`), and
-  behind that, ffmpeg-sys needs an iOS-built FFmpeg.
+  behind that, ffmpeg-sys needs an iOS-built FFmpeg. The attempt now
+  lives in CI: `.github/workflows/build-engine.yml` (added via the
+  web UI — the API token has no workflow scope) builds FFmpeg 8.1.4
+  for iphoneos on a macOS runner and tries the crate there. In the
+  source tree the integration is already done: the engine crate's
+  optional `media` feature answers the bridge's
+  `{"cmd":"probe"}` verb with `concat_media::probe`, and the shell
+  asks the engine before AVFoundation when importing.
 - `concat-host`, `concat-api`, `concat-export`, `concat-speech`,
   `concat-mobile` ❌ — all depend on `concat-media`; the mobile crate
-  adds a wgpu/Android-surface preview path and JNI on top.
+  adds a wgpu/Android-surface preview path and JNI on top. Export in
+  particular is host-shaped: the `ExportRequest` is assembled by
+  concat-host's consolidation and rendered through a GPU session, so
+  it does not drop into the bridge the way probe did.
 
 So the full `concat-mobile` (host sessions, playback, GPU preview)
 is not linked; media bytes are still AVFoundation's job in this
@@ -124,6 +134,10 @@ Requires iOS 16+. Bundle id `com.logan.concat`.
 2. Multi-lane timeline in the shell — the document already holds
    lanes; the bridge projection is the one-lane limit now.
 3. An undo verb in the bridge protocol, over the document's History.
-4. The concat-mobile wall (host/playback/preview) would need a Mac
-   or macOS CI runner for the C/C++ deps, an iOS FFmpeg build, and a
-   CAMetalLayer surface path — a project of its own, not a patch.
+4. The media build: add `.github/workflows/build-engine.yml`
+   through the GitHub web UI and run it. If it produces the
+   media-built `libconcat_ios_engine.a`, that library goes into
+   `Concat/Engine/`, the version becomes 0.3.0, and probing becomes
+   the engine's work on device. The concat-mobile wall beyond that
+   (host/playback/preview) still needs a CAMetalLayer surface path —
+   a project of its own, not a patch.

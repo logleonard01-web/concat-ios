@@ -15,6 +15,12 @@
 #
 #   rustup target add aarch64-apple-ios --toolchain 1.95.0
 #
+# This script builds the engine WITHOUT the `media` feature (no
+# FFmpeg): the probe verb then refuses and the shell uses AVFoundation.
+# The media build (concat-media answering probe) happens on a macOS
+# runner — see .github/workflows/build-engine.yml in the app repo —
+# because it needs the iPhoneOS SDK and an iOS FFmpeg (FFMPEG_DIR).
+#
 # Note: the iOS staticlib builds on Linux (rustc archives Mach-O arm64
 # objects; no Apple SDK is involved — nothing is linked until Xcode
 # links the app). The cdylib crate-type is deliberately not built for

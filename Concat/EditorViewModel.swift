@@ -68,6 +68,25 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Import
 
+    /// The engine's own read of a file's duration, when it can give
+    /// one: the Rust engine answers {"cmd":"probe"} with concat-media's
+    /// summary when it was built with media in (see engine/ in the
+    /// repo); the stand-in and engine builds without media decline,
+    /// and nil sends the caller to AVFoundation, which remains the
+    /// fallback rather than a dead end.
+    private func engineProbeDuration(_ url: URL) -> Double? {
+        let request: [String: Any] = ["cmd": "probe", "path": url.path]
+        guard let data = try? JSONSerialization.data(withJSONObject: request),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let reply = engine.call(text)
+        guard let replyData = reply.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
+              (obj["ok"] as? Bool) == true,
+              let probe = obj["probe"] as? [String: Any],
+              let seconds = probe["duration"] as? Double else { return nil }
+        return seconds
+    }
+
     /// Adds an already-copied file (inside the project media folder) to
     /// the end of the timeline.
     func addMedia(fileURL: URL) {
@@ -75,8 +94,17 @@ final class EditorViewModel: ObservableObject {
         Task {
             defer { isImporting = false }
             do {
-                let asset = AVURLAsset(url: fileURL)
-                let duration = try await asset.load(.duration).seconds
+                // The engine's own probe first: when the Rust engine
+                // was built with concat-media in, it reads the file
+                // itself. When it declines (the stand-in, or an engine
+                // build without media), AVFoundation answers instead.
+                let duration: Double
+                if let probed = engineProbeDuration(fileURL), probed.isFinite, probed > 0 {
+                    duration = probed
+                } else {
+                    let asset = AVURLAsset(url: fileURL)
+                    duration = try await asset.load(.duration).seconds
+                }
                 guard duration.isFinite, duration > 0 else {
                     errorMessage = "That file has no readable duration."
                     try? FileManager.default.removeItem(at: fileURL)

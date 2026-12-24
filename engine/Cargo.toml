@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.95"
 license = "AGPL-3.0-or-later"
 publish = false
-description = "The real Concat engine (concat-core + concat-doc: the document model and its edit commands) behind the iOS shell's EngineBridge JSON protocol, exported through UniFFI."
+description = "The real Concat engine (concat-core + concat-doc: the document model and its edit commands) behind the iOS shell's EngineBridge JSON protocol, exported through UniFFI. Optional `media` feature adds concat-media (FFmpeg) answering the probe verb."
 
 # staticlib for the iOS app (a cdylib for an Apple target cannot link
 # on this Linux machine — no iPhoneOS SDK — and is not needed:
@@ -14,8 +14,19 @@ description = "The real Concat engine (concat-core + concat-doc: the document mo
 [lib]
 crate-type = ["staticlib", "rlib"]
 
+[features]
+# The media path: concat-media (FFmpeg) answering the shell's probe
+# verb. Off by default — it only builds where an FFmpeg for the target
+# is provided (FFMPEG_DIR), which today means the macOS engine
+# workflow (.github/workflows/build-engine.yml in the app repo). The
+# plain build keeps answering probe with a refusal the shell reads as
+# "use AVFoundation", so nothing downstream has to know which build it
+# is talking to.
+media = ["dep:concat-media"]
+
 [dependencies]
 concat-doc = { path = "../upstream/src/crates/concat-doc" }
+concat-media = { path = "../upstream/src/crates/concat-media", optional = true }
 uniffi = "=0.32.2"
 thiserror = "2"
 serde_json = { version = "1", features = ["float_roundtrip"] }
