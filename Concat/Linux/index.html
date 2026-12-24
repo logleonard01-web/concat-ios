@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<!-- Concat's built-in Linux host page. Loaded by LinuxRuntime.swift via
+     the concat-linux:// scheme (WKURLSchemeHandler serves the bundled
+     files). There is deliberately no visible UI here: the emulator is
+     background infrastructure. Setup watches the serial console to know
+     when Linux has booted, and proves the shell works with an echo
+     round-trip. Nothing on this page is user-facing. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Concat Linux</title>
+</head>
+<body>
+<script src="libv86.js"></script>
+<script>
+"use strict";
+
+var serialText = "";
+var flushedLength = 0;
+var probeSent = false;
+var promptPosted = false;
+var readyPosted = false;
+var pendingRuns = {}; // id -> offset into serialText where the command was sent
+
+function post(obj) {
+    if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.linux) {
+        window.webkit.messageHandlers.linux.postMessage(obj);
+    }
+}
+
+var emulator = new V86({
+    wasm_path: "v86.wasm",
+    memory_size: 128 * 1024 * 1024,
+    vga_memory_size: 2 * 1024 * 1024,
+    bios: { url: "seabios.bin" },
+    vga_bios: { url: "vgabios.bin" },
+    bzimage: { url: "buildroot-bzimage68.bin" },
+    cmdline: "tsc=reliable mitigations=off random.trust_cpu=on console=ttyS0",
+    autostart: true,
+    disable_keyboard: true,
+    disable_mouse: true
+});
+window.emulator = emulator;
+
+emulator.add_listener("serial0-output-byte", function (byte) {
+    serialText += String.fromCharCode(byte);
+});
+
+setInterval(function () {
+    if (serialText.length > flushedLength) {
+        var chunk = serialText.slice(flushedLength);
+        flushedLength = serialText.length;
+        post({ type: "serial", text: chunk });
+    }
+    // Shell prompt reached (this image's prompt ends in "% " or "# "):
+    // prove the shell executes commands with an arithmetic echo whose
+    // result ("..._42") can only appear in real output, never in the
+    // echoed input line.
+    if (!probeSent && /(^|\n)[^\n]*[%#] $/.test(serialText.slice(-40))) {
+        probeSent = true;
+        if (!promptPosted) { promptPosted = true; post({ type: "prompt" }); }
+        emulator.serial0_send("echo CONCAT_SETUP_OK_$((20+22))\n");
+    }
+    if (!readyPosted && serialText.indexOf("CONCAT_SETUP_OK_42") !== -1) {
+        readyPosted = true;
+        post({ type: "ready" });
+    }
+    for (var id in pendingRuns) {
+        var rest = serialText.slice(pendingRuns[id]);
+        if (rest.indexOf("\n") !== -1 && /(^|\n)[^\n]*[%#] $/.test(rest.slice(-40))) {
+            post({ type: "result", id: id, text: rest });
+            delete pendingRuns[id];
+        }
+    }
+}, 200);
+
+// Programmatic command channel: the app sends a command, the output up
+// to the next shell prompt is posted back under the same id.
+window.concatLinuxRun = function (id, command) {
+    pendingRuns[id] = serialText.length;
+    emulator.serial0_send(command + "\n");
+};
+
+window.concatLinuxStop = function () {
+    emulator.stop();
+};
+</script>
+</body>
+</html>
