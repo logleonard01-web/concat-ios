@@ -246,7 +246,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Concat/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Concat;
@@ -265,7 +265,7 @@
 					"$(SRCROOT)/Concat/Engine",
 				);
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Concat/Engine/FFI";
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.logan.concat;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
@@ -280,7 +280,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Concat/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = Concat;
@@ -299,7 +299,7 @@
 					"$(SRCROOT)/Concat/Engine",
 				);
 				SWIFT_INCLUDE_PATHS = "$(SRCROOT)/Concat/Engine/FFI";
-				MARKETING_VERSION = 0.2.1;
+				MARKETING_VERSION = 0.2.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.logan.concat;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;

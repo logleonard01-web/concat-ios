@@ -9,6 +9,7 @@
 
 import AVFoundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 @MainActor
 final class EditorViewModel: ObservableObject {
@@ -100,9 +101,28 @@ final class EditorViewModel: ObservableObject {
     }
 
     /// Imports from the Files app: copy first, then the same path as Photos.
+    /// A photo file becomes a still-video clip, same as a Photos pick.
     func importFromFiles(_ url: URL) {
         guard let copied = MediaFiles.copyFromScoped(url) else {
             errorMessage = "Could not copy that file into the project."
+            return
+        }
+        if let type = UTType(filenameExtension: copied.pathExtension),
+           type.conforms(to: .image),
+           let image = UIImage(contentsOfFile: copied.path) {
+            isImporting = true
+            StillVideo.makeVideo(from: image) { [weak self] videoURL in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isImporting = false
+                    try? FileManager.default.removeItem(at: copied)
+                    if let videoURL {
+                        self.addMedia(fileURL: videoURL)
+                    } else {
+                        self.errorMessage = "Could not turn that photo into a clip."
+                    }
+                }
+            }
             return
         }
         addMedia(fileURL: copied)
