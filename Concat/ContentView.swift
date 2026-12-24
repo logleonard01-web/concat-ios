@@ -46,16 +46,30 @@ struct ContentView: View {
         .sheet(item: $activeSheet) { sheet in
             switch sheet {
             case .photos:
-                PhotoVideoPicker { url in model.addMedia(fileURL: url) }
+                PhotoVideoPicker {
+                    model.beginImport()
+                } onPick: { url, name in
+                    model.addMedia(fileURL: url, displayName: name, importAlreadyStarted: true)
+                } onFailure: { message in
+                    model.finishImportFailure(message)
+                }
             case .share(let url):
                 ShareSheet(items: [url])
             }
         }
         .fileImporter(isPresented: $showingFilePicker,
-                      allowedContentTypes: [.movie, .video, .mpeg4Movie, .quickTimeMovie, .image],
+                      allowedContentTypes: [
+                          .movie, .video, .mpeg4Movie, .quickTimeMovie,
+                          .image, .jpeg, .png, .heic, .heif, .gif, .tiff, .bmp,
+                          UTType(filenameExtension: "webp") ?? .image,
+                          UTType(filenameExtension: "dng") ?? .image,
+                      ],
                       allowsMultipleSelection: true) { result in
-            if case .success(let urls) = result {
+            switch result {
+            case .success(let urls):
                 for url in urls { model.importFromFiles(url) }
+            case .failure(let error):
+                model.errorMessage = "Couldn't open the file picker result: \(error.localizedDescription)"
             }
         }
         .onChange(of: model.exportedURL) { url in
@@ -119,7 +133,7 @@ struct ContentView: View {
                     Image(systemName: "film.stack")
                         .font(.system(size: 40))
                         .foregroundColor(Theme.muted)
-                    Text("Import a video to start editing")
+                    Text("Import a video or photo to start editing")
                         .foregroundColor(Theme.muted)
                 }
             } else {
@@ -166,7 +180,7 @@ struct ContentView: View {
                     clipCard(clip)
                 }
                 if model.project.clips.isEmpty {
-                    Text("The timeline is empty. Imported clips land here, in order.")
+                    Text("The timeline is empty. Use Photos or Files below — imported clips and photos land here, in order.")
                         .font(.footnote)
                         .foregroundColor(Theme.muted)
                         .padding(.vertical, 24)
@@ -293,6 +307,11 @@ struct ContentView: View {
             toolbarButton("folder", "Files") { showingFilePicker = true }
             if model.isImporting {
                 ProgressView().tint(Theme.accent)
+                Text(model.activeImportCount > 1
+                     ? "Importing \(model.activeImportCount)…"
+                     : "Importing…")
+                    .font(.caption)
+                    .foregroundColor(Theme.muted)
             }
             Spacer()
             Text(model.project.clips.count == 1 ? "1 clip" : "\(model.project.clips.count) clips")

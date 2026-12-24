@@ -19,6 +19,11 @@ final class EditorViewModel: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var playhead: Double = 0
     @Published private(set) var isImporting = false
+    /// How many imports are in flight right now. A single Bool lies
+    /// when several picks land at once — the first to finish would
+    /// switch the spinner off while the rest are still loading — so
+    /// every import path counts: begin once, end once.
+    @Published private(set) var activeImportCount = 0
     @Published private(set) var isExporting = false
     @Published private(set) var exportProgress: Double = 0
     @Published var exportedURL: URL?
@@ -68,49 +73,112 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Import
 
+    /// Marks one import as started. Picker and Files paths call this
+    /// when work begins; whichever path ends the import balances it.
+    func beginImport() {
+        activeImportCount += 1
+        isImporting = true
+    }
+
+    private func endImport() {
+        activeImportCount = max(0, activeImportCount - 1)
+        isImporting = activeImportCount > 0
+    }
+
+    /// Ends one begun import with a visible error. No import in this
+    /// app fails silently: if a pick cannot become a clip, the user
+    /// is told why.
+    func finishImportFailure(_ message: String) {
+        presentImportError(message)
+        endImport()
+    }
+
+    private func presentImportError(_ message: String) {
+        if let existing = errorMessage, !existing.isEmpty, existing != message {
+            errorMessage = "More than one item couldn't be imported. Most recently: \(message)"
+        } else {
+            errorMessage = message
+        }
+    }
+
     /// The engine's own read of a file's duration, when it can give
     /// one: the Rust engine answers {"cmd":"probe"} with concat-media's
     /// summary when it was built with media in (see engine/ in the
     /// repo); the stand-in and engine builds without media decline,
     /// and nil sends the caller to AVFoundation, which remains the
     /// fallback rather than a dead end.
-    private func engineProbeDuration(_ url: URL) -> Double? {
+    ///
+    /// The call is synchronous FFI, so it runs off the main actor with
+    /// a hard 3-second timeout: a probe that hangs or never answers
+    /// must not be able to swallow the import — AVFoundation takes
+    /// over instead. (The stand-in is not asked at all; it declines
+    /// by definition, and it is not built for off-main use.)
+    private func engineProbeDuration(_ url: URL) async -> Double? {
+        guard engine.isNativeEngine else { return nil }
         let request: [String: Any] = ["cmd": "probe", "path": url.path]
         guard let data = try? JSONSerialization.data(withJSONObject: request),
               let text = String(data: data, encoding: .utf8) else { return nil }
-        let reply = engine.call(text)
-        guard let replyData = reply.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
-              (obj["ok"] as? Bool) == true,
-              let probe = obj["probe"] as? [String: Any],
-              let seconds = probe["duration"] as? Double else { return nil }
-        return seconds
+        let engine = self.engine
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Double?, Never>) in
+            let gate = OneShotGate()
+            func resume(_ value: Double?) {
+                guard gate.claim() else { return }
+                continuation.resume(returning: value)
+            }
+            DispatchQueue.global(qos: .utility).async {
+                let reply = engine.call(text)
+                var seconds: Double?
+                if let replyData = reply.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: replyData) as? [String: Any],
+                   (obj["ok"] as? Bool) == true,
+                   let probe = obj["probe"] as? [String: Any],
+                   let duration = probe["duration"] as? Double {
+                    seconds = duration
+                }
+                resume(seconds)
+            }
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 3) {
+                resume(nil)
+            }
+        }
     }
 
     /// Adds an already-copied file (inside the project media folder) to
     /// the end of the timeline.
-    func addMedia(fileURL: URL) {
-        isImporting = true
+    ///
+    /// `importAlreadyStarted` means a picker path already counted this
+    /// import with `beginImport()`; either way this method ends the
+    /// count exactly once, on every exit. Success is verified, not
+    /// assumed: the clip must be on the timeline afterwards, or the
+    /// import is reported as failed.
+    func addMedia(fileURL: URL, displayName: String? = nil, importAlreadyStarted: Bool = false) {
+        if !importAlreadyStarted { beginImport() }
         Task {
-            defer { isImporting = false }
+            defer { endImport() }
             do {
                 // The engine's own probe first: when the Rust engine
                 // was built with concat-media in, it reads the file
                 // itself. When it declines (the stand-in, or an engine
-                // build without media), AVFoundation answers instead.
+                // build without media) — or does not answer in time —
+                // AVFoundation answers instead.
                 let duration: Double
-                if let probed = engineProbeDuration(fileURL), probed.isFinite, probed > 0 {
+                if let probed = await engineProbeDuration(fileURL), probed.isFinite, probed > 0 {
                     duration = probed
                 } else {
                     let asset = AVURLAsset(url: fileURL)
                     duration = try await asset.load(.duration).seconds
                 }
                 guard duration.isFinite, duration > 0 else {
-                    errorMessage = "That file has no readable duration."
+                    presentImportError("That file has no readable length, so it couldn't be imported.")
                     try? FileManager.default.removeItem(at: fileURL)
                     return
                 }
-                let name = fileURL.deletingPathExtension().lastPathComponent
+                let fallbackName = fileURL.deletingPathExtension().lastPathComponent
+                let trimmedName = displayName?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let name = trimmedName.isEmpty
+                    ? fallbackName
+                    : (trimmedName as NSString).deletingPathExtension
                 let clip = EditClip(
                     id: UUID(),
                     fileName: fileURL.lastPathComponent,
@@ -118,42 +186,81 @@ final class EditorViewModel: ObservableObject {
                     sourceDuration: duration,
                     trimStart: 0,
                     trimEnd: duration)
-                send(addClipRequest(clip))
+                guard let request = addClipRequest(clip) else {
+                    presentImportError("That clip couldn't be prepared for the timeline.")
+                    try? FileManager.default.removeItem(at: fileURL)
+                    return
+                }
+                send(request)
+                guard project.clips.contains(where: { $0.id == clip.id }) else {
+                    // The engine answered without adding the clip (its
+                    // own error, if it sent one, is already on screen).
+                    if errorMessage == nil {
+                        presentImportError("The editing engine couldn't add that clip to the timeline.")
+                    }
+                    try? FileManager.default.removeItem(at: fileURL)
+                    return
+                }
                 if selectedClipID == nil { selectedClipID = clip.id }
                 loadThumbnail(for: clip)
                 schedulePreviewRebuild()
             } catch {
-                errorMessage = "Could not import that video: \(error.localizedDescription)"
+                presentImportError("Could not import that file: \(error.localizedDescription)")
             }
         }
     }
 
-    /// Imports from the Files app: copy first, then the same path as Photos.
-    /// A photo file becomes a still-video clip, same as a Photos pick.
+    /// Whether a file is a still image, by extension (checked against
+    /// an explicit list — extension-based UTType lookup misses some
+    /// formats, .webp and .heif among them) or by UTType conformance.
+    private func isImageFile(_ url: URL) -> Bool {
+        let imageExtensions: Set<String> = [
+            "jpg", "jpeg", "png", "heic", "heif", "gif", "tif", "tiff",
+            "webp", "bmp", "dng", "avif",
+        ]
+        if imageExtensions.contains(url.pathExtension.lowercased()) { return true }
+        if let type = UTType(filenameExtension: url.pathExtension),
+           type.conforms(to: .image) {
+            return true
+        }
+        return false
+    }
+
+    /// Imports from the Files app: copy first, then the same path as
+    /// Photos. A photo file becomes a still-video clip, same as a
+    /// Photos pick.
     func importFromFiles(_ url: URL) {
+        beginImport()
         guard let copied = MediaFiles.copyFromScoped(url) else {
-            errorMessage = "Could not copy that file into the project."
+            finishImportFailure("Could not copy that file into the project.")
             return
         }
-        if let type = UTType(filenameExtension: copied.pathExtension),
-           type.conforms(to: .image),
-           let image = UIImage(contentsOfFile: copied.path) {
-            isImporting = true
-            StillVideo.makeVideo(from: image) { [weak self] videoURL in
+        let displayName = url.deletingPathExtension().lastPathComponent
+        if let image = ImportImage.load(from: copied) {
+            // Strong capture on purpose: StillVideo always completes
+            // (it has a timeout), and this import must land an outcome
+            // — a weak self that had gone away would strand the count.
+            StillVideo.makeVideo(from: image) { [self] result in
                 DispatchQueue.main.async {
-                    guard let self else { return }
-                    self.isImporting = false
                     try? FileManager.default.removeItem(at: copied)
-                    if let videoURL {
-                        self.addMedia(fileURL: videoURL)
-                    } else {
-                        self.errorMessage = "Could not turn that photo into a clip."
+                    switch result {
+                    case .success(let videoURL):
+                        self.addMedia(fileURL: videoURL, displayName: displayName,
+                                      importAlreadyStarted: true)
+                    case .failure(let error):
+                        self.finishImportFailure(
+                            "Could not turn that photo into a clip: \(error.localizedDescription)")
                     }
                 }
             }
             return
         }
-        addMedia(fileURL: copied)
+        if isImageFile(copied) || isImageFile(url) {
+            try? FileManager.default.removeItem(at: copied)
+            finishImportFailure("That photo's format could not be read on this phone.")
+            return
+        }
+        addMedia(fileURL: copied, displayName: displayName, importAlreadyStarted: true)
     }
 
     // MARK: - Edits (all through the engine bridge)
@@ -307,13 +414,17 @@ final class EditorViewModel: ObservableObject {
 
     // MARK: - Engine plumbing
 
-    private func addClipRequest(_ clip: EditClip) -> String {
+    /// Builds the addClip request, or nil if the clip cannot be
+    /// encoded — the caller reports that as a failed import. (This
+    /// used to fall back to a state request, which made a failed
+    /// import look exactly like nothing happening.)
+    private func addClipRequest(_ clip: EditClip) -> String? {
         guard let data = try? JSONEncoder().encode(clip),
               let obj = try? JSONSerialization.jsonObject(with: data),
               let reqData = try? JSONSerialization.data(
                 withJSONObject: ["cmd": "addClip", "clip": obj]),
               let string = String(data: reqData, encoding: .utf8) else {
-            return #"{"cmd":"state"}"#
+            return nil
         }
         return string
     }
@@ -333,5 +444,21 @@ final class EditorViewModel: ObservableObject {
            let decoded = try? JSONDecoder().decode(Project.self, from: projectData) {
             project = decoded
         }
+    }
+}
+
+/// Lets exactly one of several racing completions through — used to
+/// give the engine probe a timeout without ever resuming a
+/// continuation twice.
+private final class OneShotGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
     }
 }

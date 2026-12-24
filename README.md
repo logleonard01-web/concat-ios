@@ -47,6 +47,33 @@ programmatically: `runCommand(_:)` sends a command over the serial
 console and hands back its output. Setup's shell check is the first
 user of that channel; the editor does not drive the Linux yet.
 
+## Import reliability (v0.3.1)
+
+v0.3.0's import path could fail without saying anything — a picked
+photo or video simply never appeared. v0.3.1 audits the whole pipeline
+and removes every silent exit:
+
+- **Still-photo conversion**: the video writer is now started *before*
+  its pixel buffer pool is read (the pool does not exist until writing
+  is under way — reading it first was the original bug), with a
+  hand-made pixel buffer as fallback. The conversion reports a
+  `Result` exactly once, including writer failures and a 30-second
+  timeout, instead of the old optional-URL-or-nothing.
+- **Picker**: every picked item is counted when loading starts and
+  must end as a clip or a plain-language error on screen. Loading uses
+  the provider's own registered type identifiers; file-representation
+  and data-representation failures both surface. Clips keep the
+  picker's suggested file name instead of a UUID.
+- **Files**: picker failures are shown, image detection covers
+  JPEG/PNG/HEIC/HEIF/GIF/TIFF/WebP/BMP/DNG/AVIF explicitly, and image
+  decoding goes through ImageIO, not just `UIImage(contentsOfFile:)`.
+- **Timeline add**: the engine probe runs off the main actor with a
+  3-second timeout and an AVFoundation fallback, and an import only
+  counts as done when the clip is verified on the timeline afterwards.
+- The toolbar's import indicator counts in-flight items
+  ("Importing 3…") instead of a single spinner that the first
+  finished pick switched off.
+
 ## What works today (v0.2.2)
 
 The edit itself runs on upstream's real engine — `concat-doc`, the
