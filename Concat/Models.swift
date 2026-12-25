@@ -53,7 +53,13 @@ enum ProjectStore {
     }
 
     static func mediaURL(_ fileName: String) -> URL {
-        mediaDir.appendingPathComponent(fileName)
+        // Pen-test M2: a name that comes from a project file is
+        // reduced to its final path component before it is joined,
+        // so it can never point outside the media folder. This one
+        // function feeds every media read and the clip delete alike.
+        let base = (fileName as NSString).lastPathComponent
+        let safe = (base.isEmpty || base == "." || base == "..") ? "unnamed" : base
+        return mediaDir.appendingPathComponent(safe)
     }
 }
 

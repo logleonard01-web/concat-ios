@@ -143,3 +143,44 @@ fn probe_of_a_missing_file_is_a_clean_refusal() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn add_clip_refuses_names_with_path_parts() {
+    // Pen-test M2: a fileName carrying path parts must never be
+    // stored — it would place the clip's media outside the media
+    // folder. Every such name is refused and nothing is placed; a
+    // plain name passes unchanged.
+    let dir = std::env::temp_dir()
+        .join(format!("concat-ios-engine-test-paths-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("media")).unwrap();
+    let storage = dir.to_string_lossy().into_owned();
+
+    let engine = Engine::new(storage).expect("engine opens");
+
+    for (i, bad) in ["../x.mp4", "a/b.mp4", "/abs/x.mp4", "..", ".", "", "a\\b.mp4"]
+        .iter()
+        .enumerate()
+    {
+        let req = format!(
+            r#"{{"cmd":"addClip","clip":{{"id":"00000000-0000-0000-0000-{:012}","fileName":{},"displayName":"X","sourceDuration":5.0,"trimStart":0.0,"trimEnd":5.0}}}}"#,
+            i,
+            serde_json::to_string(bad).unwrap(),
+        );
+        let r = reply(&engine, &req);
+        assert_eq!(r["ok"], false, "name {bad:?} must be refused: {r}");
+    }
+    let r = reply(&engine, r#"{"cmd":"state"}"#);
+    assert_eq!(clips(&r).len(), 0, "a refused name must place no clip");
+
+    let r = reply(
+        &engine,
+        r#"{"cmd":"addClip","clip":{"id":"12345678-1234-1234-1234-123456789012","fileName":"plain.mp4","displayName":"P","sourceDuration":5.0,"trimStart":0.0,"trimEnd":5.0}}"#,
+    );
+    assert_eq!(r["ok"], true, "plain name: {r}");
+    let cs = clips(&r);
+    assert_eq!(cs.len(), 1);
+    assert_eq!(cs[0]["fileName"], "plain.mp4");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

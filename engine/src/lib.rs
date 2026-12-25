@@ -301,6 +301,18 @@ impl Engine {
         let clip = req.get("clip").ok_or("bad clip")?;
         let uuid = clip.get("id").and_then(Value::as_str).ok_or("bad clip")?.to_uppercase();
         let file_name = clip.get("fileName").and_then(Value::as_str).ok_or("bad clip")?;
+        // Pen-test M2: the name must already be a bare file name. It is
+        // joined onto the media folder below, so anything carrying
+        // path parts ("../x", "a/b", "/abs/x", "..") is refused
+        // outright instead of being stored pointing outside it.
+        if file_name.is_empty()
+            || file_name == "."
+            || file_name == ".."
+            || file_name.contains('/')
+            || file_name.contains('\\')
+        {
+            return Err(format!("bad file name: {file_name}"));
+        }
         let display = clip.get("displayName").and_then(Value::as_str).unwrap_or(file_name);
         let src_dur = clip.get("sourceDuration").and_then(Value::as_f64).ok_or("bad clip")?;
         let trim_start = clip.get("trimStart").and_then(Value::as_f64).unwrap_or(0.0);

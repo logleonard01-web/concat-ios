@@ -129,6 +129,11 @@ A real, native editing shell — not a mockup:
   FrameFitting.swift) — instead of the export builder's single
   first-clip transform, which pushed differently-sized later clips
   (photos) into a corner of the preview. Export framing is unchanged.
+- **Path safety** (v0.3.4, pen-test M2): a clip's file name is only
+  ever used as a bare name inside the project's media folder — the
+  engine refuses an `addClip` whose name carries path parts, and the
+  shell reduces any project-supplied name to its final component
+  before joining it onto the media folder (reads and deletes alike).
 - **Persistence**: the project (clip order + trims) is saved as JSON
   after every edit and restored on launch.
 
