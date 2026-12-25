@@ -24,7 +24,7 @@
 		BF0000000000000000000015 /* SetupView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 515151515151515151515151 /* SetupView.swift */; };
 		BF0000000000000000000016 /* LinuxRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 525252525252525252525252 /* LinuxRuntime.swift */; };
 		BF0000000000000000000017 /* Linux in Resources */ = {isa = PBXBuildFile; fileRef = 535353535353535353535353 /* Linux */; };
-		BF0000000000000000000018 /* FrameFitting.swift in Sources */ = {isa = PBXBuildFile; fileRef = F1F1F1F1F1F1F1F1F1F1F1F1 /* FrameFitting.swift */; };
+		BF0000000000000000000018 /* FrameFitting.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D1D1D1D1D1D1D1D1D1D1D1 /* FrameFitting.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -49,6 +49,7 @@
 		515151515151515151515151 /* SetupView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetupView.swift; sourceTree = "<group>"; };
 		525252525252525252525252 /* LinuxRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinuxRuntime.swift; sourceTree = "<group>"; };
 		535353535353535353535353 /* Linux */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Linux; sourceTree = "<group>"; };
+		D1D1D1D1D1D1D1D1D1D1D1D1 /* FrameFitting.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FrameFitting.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,7 +91,7 @@
 				E20000000000000000000001 /* Engine */,
 				505050505050505050505050 /* Models.swift */,
 				606060606060606060606060 /* Exporter.swift */,
-				F1F1F1F1F1F1F1F1F1F1F1F1 /* FrameFitting.swift */,
+				D1D1D1D1D1D1D1D1D1D1D1D1 /* FrameFitting.swift */,
 				707070707070707070707070 /* MediaImport.swift */,
 				808080808080808080808080 /* PlayerView.swift */,
 				A0A0A0A0A0A0A0A0A0A0A0A0 /* Theme.swift */,
